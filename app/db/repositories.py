@@ -20,7 +20,8 @@ def fetch_active_accounts() -> List[Dict[str, Any]]:
            model_id,
            AvailableCash,
            TotalCashAvailable,
-           CashBalance
+           CashBalance,
+           tax_status
     FROM accounts
     WHERE IsDeleted = 0;
     """

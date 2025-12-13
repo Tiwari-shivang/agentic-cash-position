@@ -2,6 +2,7 @@ from typing import Dict, Iterable, Tuple
 
 from app.db import repositories
 from app.logging.audit_logger import get_logger
+from app.services.fractionnalPercentage import to_fraction
 
 
 logger = get_logger(__name__)
@@ -12,15 +13,25 @@ def build_target_allocation(model_id: int) -> Dict[int, float]:
     sleeve_ids = [row["sleeve_id"] for row in sleeves]
     securities = repositories.fetch_sleeve_securities(sleeve_ids)
 
-    sleeve_alloc_map = {row["sleeve_id"]: _normalize_fraction(row["AllocationPercentage"]) for row in sleeves}
+    # Convert sleeve allocation % → fraction
+    sleeve_alloc_map = {
+        row["sleeve_id"]: to_fraction(row["AllocationPercentage"])
+        for row in sleeves
+    }
+
     target_fraction_by_security: Dict[int, float] = {}
 
     for sec in securities:
         sleeve_id = sec["SleeveId"]
         security_id = sec["SecurityId"]
+
         sleeve_fraction = sleeve_alloc_map.get(sleeve_id, 0.0)
-        security_fraction = _normalize_fraction(sec["AllocationPercentage"])
-        target_fraction_by_security[security_id] = sleeve_fraction * security_fraction
+        security_fraction = to_fraction(sec["AllocationPercentage"])
+
+        target_fraction_by_security[security_id] = (
+            sleeve_fraction * security_fraction
+        )
+
     return target_fraction_by_security
 
 

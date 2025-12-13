@@ -56,7 +56,7 @@ def evaluate_account(account_row: Dict, run_id: str) -> None:
     record = {
         "account_id": account_id,
         "account_short_name": account_row["account_short_name"],
-        "isTaxable": bool(account_details.get("isTaxable")) if account_details else False,
+        "isTaxable": bool(account_row["tax_status"]),
         "account_total_market_value": account_row["account_total_market_value"],
         **orders_summary,
         "position": position_payload,
