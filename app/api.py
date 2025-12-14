@@ -1,4 +1,5 @@
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from app.db import repositories
 from app.schemas.evaluation_schema import EvaluationResponse
@@ -7,6 +8,13 @@ from app.services.evaluation_service import evaluate_all_accounts
 
 def create_app() -> FastAPI:
     app = FastAPI(title="Cash & Portfolio Drift Agent", version="0.1.0")
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
     @app.get("/cash-portfolio-analysis", response_model=list[EvaluationResponse])
     def get_latest_evaluations():
