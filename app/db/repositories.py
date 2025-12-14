@@ -136,10 +136,11 @@ def fetch_pending_orders_summary(account_id: int) -> Dict[str, Any]:
         buy_amount = sell_amount = 0.0
 
         for tran_side, cnt, total_cost in cursor.fetchall():
-            if tran_side and str(tran_side).upper().startswith("B"):
+            # Tran is int: 0 = Buy, 1 = Sell
+            if tran_side == 0:
                 buy_count += cnt
                 buy_amount += float(total_cost or 0.0)
-            else:
+            elif tran_side == 1:
                 sell_count += cnt
                 sell_amount += float(total_cost or 0.0)
 

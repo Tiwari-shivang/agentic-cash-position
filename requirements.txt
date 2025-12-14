@@ -4,3 +4,4 @@ python-tds
 APScheduler
 fastapi
 uvicorn
+openai

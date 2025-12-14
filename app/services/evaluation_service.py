@@ -8,6 +8,7 @@ from app.services import (
     cash_service,
     drift_service,
     holdings_service,
+    llmService,
     orders_service,
     persistence_service,
     target_alloc_service,
@@ -20,12 +21,18 @@ logger = get_logger(__name__)
 def evaluate_all_accounts() -> List[Dict[str, str]]:
     run_id = str(uuid.uuid4())
     accounts = repositories.fetch_active_accounts()
+    accounts = sorted(
+        accounts,
+        key=lambda row: float(row.get("account_total_market_value") or 0.0),
+        reverse=True,
+    )
     results: List[Dict[str, str]] = []
+    llm_client = llmService.LlmService()
 
     for account in accounts:
         account_id = account["account_id"]
         try:
-            evaluate_account(account, run_id)
+            evaluate_account(account, run_id, llm_client)
             results.append({"account_id": account_id, "status": "ok"})
         except Exception as exc:  # pragma: no cover - defensive catch
             logger.exception("Account evaluation failed", extra={"run_id": run_id, "account_id": account_id})
@@ -34,7 +41,7 @@ def evaluate_all_accounts() -> List[Dict[str, str]]:
     return results
 
 
-def evaluate_account(account_row: Dict, run_id: str) -> None:
+def evaluate_account(account_row: Dict, run_id: str, llm_client: llmService.LlmService) -> None:
     account_id = account_row["account_id"]
     account_details = repositories.fetch_account_details(account_id)
 
@@ -50,13 +57,37 @@ def evaluate_account(account_row: Dict, run_id: str) -> None:
         "errors": [],
     }
 
-    cash_payload = cash_service.compute_cash_block(account_row, account_details)
     orders_summary = orders_service.pending_orders_summary(account_id)
+    llm_payload = {
+        "account_id": account_id,
+        "account_short_name": account_row["account_short_name"],
+        "account_total_market_value": float(account_row["account_total_market_value"] or 0.0),
+        **orders_summary,
+        "isTaxable": bool(account_details.get("isTaxable")) if account_details else False,
+        "available_cash": float(account_row.get("AvailableCash") or 0.0),
+        "effective_cash": float(account_row.get("TotalCashAvailable") or 0.0),
+        "target_cash_percentage": float(account_details.get("cashRequiredPercentage") or 0.0),
+        "actual_cash_percent": (
+            float(account_row.get("CashBalance") or account_row.get("cash_balance") or 0.0)
+            / float(account_row["account_total_market_value"] or 1)
+        ),
+        "target_cash_value": float(account_details.get("cashRequiredPercentage") or 0.0)
+        * float(account_row["account_total_market_value"] or 0.0),
+        "recent_deposits": 0.0,
+        "lastDriftsCash": account_details.get("lastDriftsCash"),
+        "drift_percent_cash": (
+            float(account_row.get("CashBalance") or account_row.get("cash_balance") or 0.0)
+            / float(account_row["account_total_market_value"] or 1)
+            - float(account_details.get("cashRequiredPercentage") or 0.0)
+        ),
+    }
+    reason = llm_client.cash_summarise("", llm_payload)
+    cash_payload = cash_service.compute_cash_block(account_row, account_details, reason=reason)
 
     record = {
         "account_id": account_id,
         "account_short_name": account_row["account_short_name"],
-        "isTaxable": bool(account_row["tax_status"]),
+        "isTaxable": bool(account_details.get("isTaxable")) if account_details else False,
         "account_total_market_value": account_row["account_total_market_value"],
         **orders_summary,
         "position": position_payload,
@@ -78,7 +109,7 @@ def _persist_failure(account_row: Dict, run_id: str, message: str) -> None:
         "pending_buy_amount": 0.0,
         "pending_sell_amount": 0.0,
         "position": {"totalDriftedPositions": 0, "drifted_positions": [], "errors": [message]},
-        "cash": {"errors": [message]},
+        "cash": {"errors": [message], "reason": message},
         "run_id": run_id,
     }
     persistence_service.persist_evaluation(placeholder)

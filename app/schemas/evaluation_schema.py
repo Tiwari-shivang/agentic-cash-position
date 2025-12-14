@@ -30,6 +30,7 @@ class CashPayload(BaseModel):
     lastDriftsCash: Optional[Any] = None
     drift_percent_cash: float
     errors: List[str] = []
+    reason: Optional[str] = None
 
 
 class EvaluationResponse(BaseModel):
