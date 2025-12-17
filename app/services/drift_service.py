@@ -15,10 +15,6 @@ def compute_drift(
         actual_fraction = actual_fraction_by_security.get(security_id, 0.0)
         drift = actual_fraction - target_fraction
 
-        # Skip zero-noise
-        if target_fraction == 0.0 and actual_fraction == 0.0:
-            continue
-
         direction = "IN_LINE"
         if drift > 0:
             direction = "OVERWEIGHT"

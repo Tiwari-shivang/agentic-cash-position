@@ -1,3 +1,4 @@
+import json
 import uuid
 from typing import Dict, List
 
@@ -50,11 +51,43 @@ def evaluate_account(account_row: Dict, run_id: str, llm_client: llmService.LlmS
         account_id, account_row["account_total_market_value"]
     )
     drifted_positions = drift_service.compute_drift(target_fraction_by_security, actual_fraction_by_security)
+    if drifted_positions:
+        security_ids = [item["security_id"] for item in drifted_positions]
+        security_info = repositories.fetch_security_info(security_ids)
+        for item in drifted_positions:
+            info = security_info.get(item["security_id"], {})
+            item["securityName"] = info.get("symbol")
+            item["securityPrice"] = info.get("price")
+
+    def _positions_as_percent(items: List[Dict[str, float]]) -> List[Dict[str, float]]:
+        percent_list: List[Dict[str, float]] = []
+        for item in items:
+            converted = dict(item)
+            for key in ("actual_fraction", "target_fraction", "drift_fraction"):
+                if key in converted and converted[key] is not None:
+                    converted[key] = float(converted[key]) * 100
+            percent_list.append(converted)
+        return percent_list
+
+    drifted_positions_percent = _positions_as_percent(drifted_positions)
+    position_reason_payload = {
+        "account_id": account_id,
+        "account_short_name": account_row["account_short_name"],
+        "account_total_market_value": float(account_row["account_total_market_value"] or 0.0),
+        "isTaxable": bool(account_details.get("isTaxable")) if account_details else False,
+        "position": {
+            "totalDriftedPositions": len(drifted_positions),
+            "drifted_positions": drifted_positions_percent,
+            "lastDriftsPoistion": account_details.get("lastDriftPosition"),
+        },
+    }
+    position_reason = llm_client.position_summarise("", position_reason_payload)
     position_payload = {
         "totalDriftedPositions": len(drifted_positions),
         "drifted_positions": drifted_positions,
         "lastDriftsPoistion": account_details.get("lastDriftPosition"),
-        "errors": [],
+        "drifted_positions_json": json.dumps(drifted_positions),
+        "reason": position_reason,
     }
 
     orders_summary = orders_service.pending_orders_summary(account_id)
@@ -66,20 +99,20 @@ def evaluate_account(account_row: Dict, run_id: str, llm_client: llmService.LlmS
         "isTaxable": bool(account_details.get("isTaxable")) if account_details else False,
         "available_cash": float(account_row.get("AvailableCash") or 0.0),
         "effective_cash": float(account_row.get("TotalCashAvailable") or 0.0),
-        "target_cash_percentage": float(account_details.get("cashRequiredPercentage") or 0.0),
+        "target_cash_percentage": float(account_details.get("cashRequiredPercentage") or 0.0) * 100,
         "actual_cash_percent": (
             float(account_row.get("CashBalance") or account_row.get("cash_balance") or 0.0)
             / float(account_row["account_total_market_value"] or 1)
-        ),
+        ) * 100,
         "target_cash_value": float(account_details.get("cashRequiredPercentage") or 0.0)
-        * float(account_row["account_total_market_value"] or 0.0),
+        * float(account_row["account_total_market_value"] or 0.0) * 100,
         "recent_deposits": 0.0,
         "lastDriftsCash": account_details.get("lastDriftsCash"),
         "drift_percent_cash": (
             float(account_row.get("CashBalance") or account_row.get("cash_balance") or 0.0)
             / float(account_row["account_total_market_value"] or 1)
             - float(account_details.get("cashRequiredPercentage") or 0.0)
-        ),
+        ) * 100,
     }
     reason = llm_client.cash_summarise("", llm_payload)
     cash_payload = cash_service.compute_cash_block(account_row, account_details, reason=reason)

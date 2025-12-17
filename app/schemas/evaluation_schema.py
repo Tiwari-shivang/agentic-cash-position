@@ -11,12 +11,16 @@ class PositionDriftItem(BaseModel):
     drift_fraction: float
     direction: str
     breachesTolerance: bool
+    securityName: Optional[str] = None
+    securityPrice: Optional[float] = None
 
 
 class PositionPayload(BaseModel):
     totalDriftedPositions: int
     drifted_positions: List[PositionDriftItem]
     lastDriftsPoistion: Optional[Any] = None
+    drifted_positions_json: Optional[str] = None
+    reason: Optional[str] = None
     errors: List[str] = []
 
 
