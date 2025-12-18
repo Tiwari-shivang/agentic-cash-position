@@ -234,9 +234,9 @@ def fetch_latest_evaluations_all_accounts() -> List[Dict[str, Any]]:
 
 def insert_reminder(record: Dict[str, Any]) -> int:
     query = """
-    INSERT INTO reminder ([type], priority, recommendation, [Time], isViewed)
+    INSERT INTO reminder ([type], priority, recommendation, [Time], isViewed, reminderFor)
     OUTPUT INSERTED.reminder_id
-    VALUES (%s, %s, %s, %s, %s);
+    VALUES (%s, %s, %s, %s, %s, %s);
     """
 
     values: Tuple[Any, ...] = (
@@ -245,6 +245,7 @@ def insert_reminder(record: Dict[str, Any]) -> int:
         record.get("recommendation"),
         record.get("Time"),
         record.get("isViewed", 0),
+        record.get("reminderFor")
     )
 
     with db_connection() as conn:
@@ -262,7 +263,8 @@ def fetch_reminders() -> List[Dict[str, Any]]:
         priority,
         recommendation,
         [Time],
-        isViewed
+        isViewed,
+        reminderFor
     FROM reminder
     ORDER BY reminder_id DESC;
     """

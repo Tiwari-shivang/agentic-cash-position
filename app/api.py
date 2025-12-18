@@ -1,4 +1,4 @@
-from typing import List
+from typing import Any, List
 import json
 
 from fastapi import FastAPI
@@ -9,7 +9,7 @@ from app.db import repositories
 from app.schemas.evaluation_schema import EvaluationResponse
 from app.services.evaluation_service import evaluate_all_accounts
 from app.services.llmService import LlmService
-from app.services.prompts import cash_follow_up_prompt
+from app.services.prompts import cash_follow_up_prompt, position_follow_up
 
 
 def create_app() -> FastAPI:
@@ -108,19 +108,82 @@ def create_app() -> FastAPI:
         question: str = Field(..., min_length=1)
         portfolios: List[Portfolio] = Field(default_factory=list)
 
+    class PositionDriftedItem(BaseModel):
+        security_id: int
+        target_fraction: float
+        actual_fraction: float
+        drift_fraction: float
+        breachesTolerance: bool
+        direction: str
+        securityName: str
+        securityPrice: float
+        errors: Any | None = None
+
+    class PositionsPayload(BaseModel):
+        totalDriftedPositions: int
+        drifted_positions: List[PositionDriftedItem]
+        lastDriftsPoistion: str | None = None
+        reason: str | None = None
+        errors: Any | None = None
+
+    class PositionAccount(BaseModel):
+        account_id: int
+        account_short_name: str
+        account_total_market_value: float
+        pending_sell_orders: int
+        pending_buy_orders: int
+        pending_buy_amount: float
+        pending_sell_amount: float
+        isTaxable: bool
+        positions: PositionsPayload
+
+    class PositionFollowUpRequest(BaseModel):
+        question: str = Field(..., min_length=1)
+        accounts: List[PositionAccount] = Field(default_factory=list)
+
     class ReminderCreate(BaseModel):
         type: str = Field(..., max_length=100)
         priority: int
         recommendation: str
+        reminderFor: str
         time: str = Field(..., alias="Time", max_length=50)
         isViewed: bool = Field(default=False)
 
         class Config:
             allow_population_by_field_name = True
 
+    # Single-user in-memory state for intent routing
+    state = {"last_question": None, "last_llm_response": None}
+
     @app.post("/follow-up-cash")
     def follow_up_cash(body: FollowUpRequest):
         llm = LlmService()
+        intent = llm.classify_intent(body.question)
+
+        def handle_reminder(message: str):
+            if not state["last_question"] or not state["last_llm_response"]:
+                return {
+                    "response": {
+                        "message": "No prior analysis available to set a reminder. Please run a cash analysis first."
+                    }
+                }
+            reminder_for = llm.generate_reminder_title(state["last_question"])
+            time_str = llm.extract_time(message)
+            recommendations = state["last_llm_response"].get("recommendations") or []
+            return {
+                "reminder": {
+                    "reminderFor": reminder_for,
+                    "isViewed": 0,
+                    "Time": time_str,
+                    "recommendation": recommendations,
+                    "priority": 0,
+                    "type": "Cash reminder",
+                }
+            }
+
+        if intent == "REMINDER":
+            return handle_reminder(body.question)
+
         payload = {
             "question": body.question,
             "portfolios": [p.dict() for p in body.portfolios],
@@ -128,19 +191,24 @@ def create_app() -> FastAPI:
         response = llm.cash_summarise(cash_follow_up_prompt, payload, max_tokens=800)
         try:
             parsed = json.loads(response)
-            safe_response = json.dumps(parsed)
+            if isinstance(parsed, dict):
+                state["last_question"] = body.question
+                state["last_llm_response"] = parsed
+                safe_response = parsed
+            else:
+                safe_response = response
         except Exception:
             safe_response = response
         return {"response": safe_response}
 
     @app.post("/follow-up-position")
-    def follow_up_position(body: FollowUpRequest):
+    def follow_up_position(body: PositionFollowUpRequest):
         llm = LlmService()
         payload = {
             "question": body.question,
-            "portfolios": [p.dict() for p in body.portfolios],
+            "accounts": [p.dict() for p in body.accounts],
         }
-        response = llm.cash_follow_up(cash_follow_up_prompt, payload)
+        response = llm.position_follow_up(position_follow_up, payload)
         try:
             parsed = json.loads(response)
             safe_response = json.dumps(parsed)
